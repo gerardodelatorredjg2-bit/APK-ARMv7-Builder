@@ -53,7 +53,7 @@ El FAQ del desarrollador identifica Google Play y Apple App Store como las plata
 
 ## Seguridad antivirus
 
-Se añadió un paso de ClamAV al workflow para actualizar definiciones y escanear el APK sin ejecutarlo. El resultado debe consultarse en el artefacto `armv7-feasibility` de la última ejecución; no se debe afirmar que el archivo está limpio sin un escaneo completado y con firmas actualizadas. Un resultado limpio de ClamAV tampoco garantiza riesgo cero.
+El workflow incluye ClamAV y actualiza sus firmas antes del análisis. En la ejecución 7, `freshclam` informó que las bases diaria, principal y bytecode estaban actualizadas. Sin embargo, el paso no imprimió el resultado final de `clamscan`, por lo que el veredicto de antivirus de esa ejecución queda **sin confirmar**. En la ejecución 8 se añadió la impresión del estado y del resumen del escaneo para verificarlo sin publicar archivos de la APK. Incluso un resultado limpio de ClamAV no garantiza riesgo cero.
 
 ## Qué hace falta para continuar
 
@@ -80,9 +80,11 @@ El FAQ de Panik Arcade indica que CloverPit está publicado en PC, Xbox/Game Pas
 No se ha creado una versión ARMv7 ni se ha convertido esta copia en un producto oficial. Un port íntegro a otro motor exigiría reimplementar el juego y disponer de derechos/licencia para reutilizar su código, arte, audio, textos y demás recursos. La opción técnica de Unity es compilar desde el proyecto original con ARMv7 habilitado; el binario ARM64 extraído no sustituye ese proyecto.
 
 
-## Recuperación IL2CPP en curso
+## Recuperación IL2CPP
 
-El workflow actualizado incorpora una prueba con Cpp2IL para intentar reconstruir ensamblados administrados a partir de `libil2cpp.so` y los metadatos Unity. La salida se conserva únicamente en el runner temporal y no se publica como artefacto. El resultado de esta prueba debe confirmarse en la ejecución 7; todavía no equivale a un proyecto Unity fuente ni a una compilación ARMv7.
+La ejecución 7 de GitHub Actions completó Cpp2IL con código 0 y generó **109 ensamblados DLL** a partir de `libil2cpp.so` y `global-metadata.dat`. No generó archivos `.cs` en esta etapa. Las DLL recuperadas son ensamblados administrados reconstruidos, no el proyecto Unity original y no garantizan que todo el código fuente o los métodos se hayan recuperado fielmente.
+
+La descompilación DEX de JADX terminó con errores. Se añadió ILSpy para intentar convertir las DLL recuperadas a C# y AssetRipper para reconstruir el proyecto Unity y exportar recursos. Esas nuevas pruebas se ejecutan solo en el runner temporal de la ejecución 8; no se publican sus salidas.
 
 ## Estado de la compilación ARMv7
 
