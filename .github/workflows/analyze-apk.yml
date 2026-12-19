@@ -63,8 +63,8 @@ jobs:
           print(asset["browser_download_url"])
           open("/tmp/apktool-url.txt", "w").write(asset["browser_download_url"])
           PY
-          curl -fL --retry 3 "$(cat /tmp/apktool-url.txt)" -o /usr/local/bin/apktool.jar
-          curl -fL --retry 3 \
+          sudo curl -fL --retry 3 "$(cat /tmp/apktool-url.txt)" -o /usr/local/bin/apktool.jar
+          sudo curl -fL --retry 3 \
             https://raw.githubusercontent.com/iBotPeaches/Apktool/master/scripts/linux/apktool \
             -o /usr/local/bin/apktool
           sudo chmod +x /usr/local/bin/apktool /usr/local/bin/apktool.jar
