@@ -35,9 +35,9 @@ Para producir una versión ARMv7 real se necesita el proyecto fuente de Unity y 
 - JADX: se ejecutó, pero terminó con errores. El registro está incluido en el artefacto de Actions.
 - El núcleo nativo IL2CPP permanece en `libil2cpp.so`; descompilar el DEX no lo convierte en código fuente C# original.
 
-## Artefacto
+## Artefactos del análisis
 
-La ejecución de GitHub Actions publicó el artefacto `apk-analysis`, que contiene la APK original, el árbol de Apktool, los registros y los informes. Está disponible en la ejecución de Actions hasta el 26 de diciembre de 2026.
+El workflow antiguo llegó a publicar `apk-analysis` (APK original y archivos de descompilación) y `armv7-feasibility`. En la ejecución 7 se añadió una limpieza automática y se comprobó que el repositorio quedó con **cero artefactos de Actions**. El workflow actual ya no sube APK, código fuente recuperado ni archivos extraídos.
 
 
 ## Identidad y procedencia detectadas
@@ -78,3 +78,12 @@ El FAQ de Panik Arcade indica que CloverPit está publicado en PC, Xbox/Game Pas
 ## Límites de una reconstrucción
 
 No se ha creado una versión ARMv7 ni se ha convertido esta copia en un producto oficial. Un port íntegro a otro motor exigiría reimplementar el juego y disponer de derechos/licencia para reutilizar su código, arte, audio, textos y demás recursos. La opción técnica de Unity es compilar desde el proyecto original con ARMv7 habilitado; el binario ARM64 extraído no sustituye ese proyecto.
+
+
+## Recuperación IL2CPP en curso
+
+El workflow actualizado incorpora una prueba con Cpp2IL para intentar reconstruir ensamblados administrados a partir de `libil2cpp.so` y los metadatos Unity. La salida se conserva únicamente en el runner temporal y no se publica como artefacto. El resultado de esta prueba debe confirmarse en la ejecución 7; todavía no equivale a un proyecto Unity fuente ni a una compilación ARMv7.
+
+## Estado de la compilación ARMv7
+
+**No hay APK ARMv7 construida todavía.** La APK recibida contiene solo binarios nativos AArch64. Aunque la recuperación IL2CPP tenga éxito, habrá que comprobar si se pueden reconstruir las dependencias, los recursos y el proyecto Unity y si los componentes nativos cuentan con código fuente o versiones ARMv7 compatibles. No se deben renombrar bibliotecas ARM64 ni presentarlas como ARMv7.
