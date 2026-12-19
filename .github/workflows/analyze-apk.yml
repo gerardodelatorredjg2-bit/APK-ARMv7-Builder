@@ -170,15 +170,33 @@ jobs:
           Path("reports/identity-and-rebuild.md").write_text("\n".join(rows),encoding="utf-8")
           print("\n".join(rows))
           PY
-          sudo freshclam --stdout --quiet
-          echo "freshclam_exit=$?" > reports/clamav-status.txt
-          if command -v clamscan >/dev/null 2>&1; then
-            clamscan --infected --no-summary --max-filesize=500M --max-scansize=1G input/original.apk > reports/clamav-scan.txt 2>&1
-            echo "clamscan_exit=$?" >> reports/clamav-status.txt
-            cat reports/clamav-scan.txt
+          sudo service clamav-freshclam stop >/dev/null 2>&1 || true
+          sudo freshclam --stdout --log=/tmp/freshclam-update.log --datadir=/var/lib/clamav
+          FRESHCLAM_STATUS=$?
+          {
+            echo "freshclam_exit=$FRESHCLAM_STATUS"
+            echo "database_files:"
+            find /var/lib/clamav -maxdepth 1 -type f \( -name '*.cvd' -o -name '*.cld' \) -printf '%f %s bytes\n' 2>/dev/null || true
+          } > reports/clamav-status.txt
+          DB_COUNT="$(find /var/lib/clamav -maxdepth 1 -type f \( -name '*.cvd' -o -name '*.cld' \) -size +0c 2>/dev/null | wc -l)"
+          if command -v clamscan >/dev/null 2>&1 && [ "$DB_COUNT" -gt 0 ]; then
+            clamscan --database=/var/lib/clamav --verbose --infected \
+              --max-filesize=500M --max-scansize=1G input/original.apk \
+              > reports/clamav-scan.txt 2>&1
+            SCAN_STATUS=$?
+            echo "clamscan_exit=$SCAN_STATUS" >> reports/clamav-status.txt
+            if [ "$SCAN_STATUS" -eq 0 ]; then
+              echo "result=No detections by the available ClamAV signatures; this is not a guarantee of safety." >> reports/clamav-status.txt
+            elif [ "$SCAN_STATUS" -eq 1 ]; then
+              echo "result=ClamAV detected at least one threat; do not install this APK." >> reports/clamav-status.txt
+            else
+              echo "result=Inconclusive scan error; do not treat as clean." >> reports/clamav-status.txt
+            fi
           else
-            echo "ClamAV no disponible" > reports/clamav-scan.txt
+            echo "result=INCONCLUSIVE: ClamAV signature database unavailable; no clean verdict." >> reports/clamav-status.txt
+            echo "No usable ClamAV signature database was available." > reports/clamav-scan.txt
           fi
+          cat /tmp/freshclam-update.log >> reports/clamav-scan.txt 2>/dev/null || true
           exit 0
 
       - name: Publicar informe pequeño de viabilidad
