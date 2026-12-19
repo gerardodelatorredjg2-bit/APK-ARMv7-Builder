@@ -1,0 +1,185 @@
+name: APK ARMv7 - descargar y analizar
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: URL directa de la APK
+        required: true
+        type: string
+        default: "https://geradololiconkpol-ia-telegranm.hf.space/download/LU0FpVgCNfRSXfIUtr-tCeR43LjKb04s"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/analyze-apk.yml"
+      - "scripts/inspect_apk.py"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Descargar, instalar herramientas y descompilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Obtener el repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar herramientas Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            apktool apksigner zipalign aapt binutils unzip curl jq file python3
+          echo "=== Versiones instaladas ==="
+          java -version
+          apktool --version
+          apksigner version || true
+          zipalign -h 2>&1 | head -n 2 || true
+          aapt version || true
+
+          # Actualiza Apktool desde el lanzamiento oficial más reciente.
+          python3 - <<'PY'
+          import json, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/iBotPeaches/Apktool/releases/latest",
+              headers={"User-Agent": "APK-ARMv7-Builder"}
+          )
+          with urllib.request.urlopen(req, timeout=30) as response:
+              release = json.load(response)
+          assets = release.get("assets", [])
+          asset = next((a for a in assets if a["name"].lower().endswith(".jar")
+                        and a["name"].lower().startswith("apktool_")), None)
+          if not asset:
+              raise SystemExit("No se encontró el JAR oficial de Apktool en el último release")
+          print(asset["browser_download_url"])
+          open("/tmp/apktool-url.txt", "w").write(asset["browser_download_url"])
+          PY
+          curl -fL --retry 3 "$(cat /tmp/apktool-url.txt)" -o /usr/local/bin/apktool.jar
+          curl -fL --retry 3 \
+            https://raw.githubusercontent.com/iBotPeaches/Apktool/master/scripts/linux/apktool \
+            -o /usr/local/bin/apktool
+          sudo chmod +x /usr/local/bin/apktool /usr/local/bin/apktool.jar
+          /usr/local/bin/apktool --version
+
+      - name: Instalar JADX oficial
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/skylot/jadx/releases/latest",
+              headers={"User-Agent": "APK-ARMv7-Builder"}
+          )
+          with urllib.request.urlopen(req, timeout=30) as response:
+              release = json.load(response)
+          asset = next((a for a in release.get("assets", [])
+                        if a["name"].lower().endswith(".zip")
+                        and a["name"].lower().startswith("jadx-")), None)
+          if not asset:
+              raise SystemExit("No se encontró el ZIP oficial de JADX en el último release")
+          print(asset["browser_download_url"])
+          open("/tmp/jadx-url.txt", "w").write(asset["browser_download_url"])
+          PY
+          curl -fL --retry 3 "$(cat /tmp/jadx-url.txt)" -o /tmp/jadx.zip
+          sudo mkdir -p /opt/jadx
+          sudo unzip -q /tmp/jadx.zip -d /opt/jadx
+          JADX_BIN="$(find /opt/jadx -type f -path '*/bin/jadx' -print -quit)"
+          if [ -z "$JADX_BIN" ]; then
+            echo "No se encontró el ejecutable jadx en el ZIP descargado" >&2
+            exit 1
+          fi
+          sudo chmod +x "$JADX_BIN"
+          echo "$(dirname "$JADX_BIN")" >> "$GITHUB_PATH"
+          "$JADX_BIN" --version
+
+      - name: Descargar APK original
+        shell: bash
+        env:
+          INPUT_APK_URL: ${{ github.event.inputs.apk_url || 'https://geradololiconkpol-ia-telegranm.hf.space/download/LU0FpVgCNfRSXfIUtr-tCeR43LjKb04s' }}
+        run: |
+          set -euo pipefail
+          mkdir -p input output reports
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlparse
+          value = os.environ["INPUT_APK_URL"].strip()
+          parsed = urlparse(value)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("La URL debe ser HTTPS.")
+          allowed = {"geradololiconkpol-ia-telegranm.hf.space"}
+          if parsed.hostname.lower() not in allowed:
+              raise SystemExit("Por seguridad, esta ejecución solo acepta el enlace HTTPS de la Space indicado en el proyecto.")
+          open("input/source-url.txt", "w").write(value + "\n")
+          PY
+          curl -fL --retry 5 --retry-all-errors \
+            --connect-timeout 30 --max-time 600 \
+            -A "Mozilla/5.0 APK-ARMv7-Builder" \
+            "$INPUT_APK_URL" -o input/original.apk
+          test -s input/original.apk
+          if [ "$(stat -c%s input/original.apk)" -gt 2147483648 ]; then
+            echo "La APK supera el límite de 2 GiB del análisis." >&2
+            exit 1
+          fi
+          file input/original.apk
+          unzip -tq input/original.apk
+          sha256sum input/original.apk | tee reports/sha256.txt
+
+      - name: Inspeccionar ABI y bibliotecas ELF
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/inspect_apk.py input/original.apk reports/abi-report.json
+          aapt dump badging input/original.apk > reports/aapt-badging.txt 2>&1 || true
+          apksigner verify --verbose --print-certs input/original.apk \
+            > reports/signature.txt 2>&1 || true
+          zipalign -c -v 4 input/original.apk \
+            > reports/zipalign-check.txt 2>&1 || true
+          unzip -Z1 input/original.apk > reports/file-list.txt
+
+      - name: Descompilar recursos y Smali con Apktool
+        shell: bash
+        run: |
+          set -uo pipefail
+          if ! apktool d -f input/original.apk -o output/apktool-decoded \
+              > reports/apktool.log 2>&1; then
+            echo "Apktool no pudo completar la descompilación; revisa apktool.log." \
+              | tee reports/apktool-status.txt
+          else
+            echo "Descompilación Apktool completada." > reports/apktool-status.txt
+          fi
+
+      - name: Descompilar bytecode DEX con JADX
+        shell: bash
+        run: |
+          set -uo pipefail
+          if ! timeout 20m jadx --show-bad-code \
+              -d output/jadx-source input/original.apk \
+              > reports/jadx.log 2>&1; then
+            echo "JADX terminó con errores o alcanzó el límite de 20 minutos; revisa jadx.log." \
+              | tee reports/jadx-status.txt
+          else
+            echo "Descompilación JADX completada." > reports/jadx-status.txt
+          fi
+
+      - name: Empaquetar APK y resultados como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-analysis
+          path: |
+            input/
+            output/
+            reports/
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 7
