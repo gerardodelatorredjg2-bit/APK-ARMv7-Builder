@@ -88,8 +88,13 @@ La ejecución 8 añadió ILSpy y consiguió descompilar **104 de 109 ensamblados
 
 AssetRipper terminó la exportación de la ejecución 9: **7.858 archivos** en total, incluidos **1.588 archivos serializados de Unity**, **523 archivos C#**, **716 texturas** y **335 archivos de audio**. En el directorio de salida comprobado no apareció `ProjectSettings` ni `ProjectVersion.txt`, así que todavía no se puede confirmar que el resultado sea un proyecto Unity completo y listo para abrir. La siguiente inspección comprobará si esa carpeta se exportó en una subcarpeta.
 
-Todos los ensamblados recuperados, los 10.381 archivos C# y el proyecto reconstruido se mantuvieron únicamente en el runner temporal. No se subieron al repositorio ni como artefactos.
+Todos los ensamblados recuperados, los 10.386 archivos C# y el proyecto reconstruido se mantuvieron únicamente en el runner temporal. No se subieron al repositorio ni como artefactos.
 
 ## Estado de la compilación ARMv7
 
 **No hay APK ARMv7 construida todavía.** La APK recibida contiene solo binarios nativos AArch64. Aunque la recuperación IL2CPP tenga éxito, habrá que comprobar si se pueden reconstruir las dependencias, los recursos y el proyecto Unity y si los componentes nativos cuentan con código fuente o versiones ARMv7 compatibles. No se deben renombrar bibliotecas ARM64 ni presentarlas como ARMv7.
+
+
+## Próxima comprobación
+
+La ejecución 10 está en curso. Añade ILSpy 10.1.1 para volver a probar los cinco ensamblados que ILSpy 11 dejó parcialmente descompilados y busca de forma recursiva `ProjectSettings`, `Assets`, `Packages` y `ProjectVersion.txt` dentro de la exportación de AssetRipper. Todavía no hay resultado confirmado de esa ejecución.
