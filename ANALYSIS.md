@@ -58,3 +58,23 @@ Se añadió un paso de ClamAV al workflow para actualizar definiciones y escanea
 ## Qué hace falta para continuar
 
 Para generar ARMv7 real, el titular del proyecto debe proporcionar un proyecto Unity fuente o una compilación oficial ARMv7 con todos los plugins nativos equivalentes. Esta APK solo contiene bibliotecas AArch64; no se debe fabricar una carpeta `armeabi-v7a` con archivos renombrados.
+
+
+## Resultado final del control antivirus (19-12-2026)
+
+La última ejecución de ClamAV **no da un veredicto limpio**:
+- `freshclam` terminó con error 2 porque no pudo bloquear su archivo de registro (`/var/log/clamav/freshclam.log`).
+- `clamscan` terminó con código 0, pero el archivo de salida quedó vacío y no se verificó que hubiese una base de firmas actualizada.
+- Por lo tanto, el resultado es **inconcluso**. No se debe instalar ni distribuir esta APK basándose en ese escaneo.
+
+## Ruta oficial de CloverPit
+
+El FAQ de Panik Arcade indica que CloverPit está publicado en PC, Xbox/Game Pass y móvil por Google Play / Apple App Store; las versiones en plataformas no mencionadas son clones. La APK analizada lleva una firma de `APKVISION.ORG`, que no acredita procedencia oficial.
+
+- Sitio/FAQ oficial: https://www.panikarcade.games/cloverpit
+- Google Play oficial: https://play.google.com/store/apps/details?id=com.PanikArcade.CloverPit
+- Contacto del estudio: hello@panikarcade.games
+
+## Límites de una reconstrucción
+
+No se ha creado una versión ARMv7 ni se ha convertido esta copia en un producto oficial. Un port íntegro a otro motor exigiría reimplementar el juego y disponer de derechos/licencia para reutilizar su código, arte, audio, textos y demás recursos. La opción técnica de Unity es compilar desde el proyecto original con ARMv7 habilitado; el binario ARM64 extraído no sustituye ese proyecto.
