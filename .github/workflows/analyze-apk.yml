@@ -209,6 +209,139 @@ jobs:
           } > "$GITHUB_WORKSPACE/reports/cpp2il-status.txt"
           echo "Cpp2IL terminó con código $DUMP_STATUS; DLL recuperadas: $DLL_COUNT; archivos C#: $CS_COUNT."
 
+      - name: Preparar .NET 10 para ILSpy
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Descompilar ensamblados IL2CPP a C# con ILSpy (solo runner temporal)
+        shell: bash
+        run: |
+          set +e
+          TOOL_DIR="$RUNNER_TEMP/ilspy-tool"
+          SOURCE_DIR="$RUNNER_TEMP/recovered-csharp"
+          DLL_DIR="$RUNNER_TEMP/cpp2il-output"
+          mkdir -p "$TOOL_DIR" "$SOURCE_DIR"
+          dotnet tool install --tool-path "$TOOL_DIR" ilspycmd --version 11.3.0.10298
+          INSTALL_STATUS=$?
+          if [ "$INSTALL_STATUS" -ne 0 ]; then
+            echo "result=No se pudo instalar ilspycmd." | tee reports/ilspy-status.txt
+            exit 0
+          fi
+          ILSPY="$TOOL_DIR/ilspycmd"
+          python3 - "$DLL_DIR" "$SOURCE_DIR" "$ILSPY" <<'PY'
+          import concurrent.futures
+          import subprocess
+          import sys
+          from pathlib import Path
+          dll_root, out_root, ilspy = map(Path, sys.argv[1:])
+          dlls = sorted(dll_root.rglob("*.dll"))
+          def decompile(dll):
+              relative = dll.relative_to(dll_root)
+              target = out_root / (str(relative).replace("/", "__").replace("\\", "__") + ".src")
+              target.mkdir(parents=True, exist_ok=True)
+              log = target / "ilspy.log"
+              try:
+                  with log.open("w", encoding="utf-8", errors="replace") as stream:
+                      run = subprocess.run(
+                          [str(ilspy), "-p", "-o", str(target), str(dll)],
+                          stdout=stream, stderr=subprocess.STDOUT, timeout=180
+                      )
+                  return (str(relative), run.returncode, sum(1 for _ in target.rglob("*.cs")))
+              except subprocess.TimeoutExpired:
+                  return (str(relative), 124, 0)
+              except Exception as exc:
+                  log.write_text(str(exc), encoding="utf-8")
+                  return (str(relative), 125, 0)
+          results = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+              for result in pool.map(decompile, dlls):
+                  results.append(result)
+          success = sum(1 for _, code, _ in results if code == 0)
+          failed = len(results) - success
+          cs_count = sum(count for _, _, count in results)
+          summary = [
+              f"input_dll_count={len(dlls)}",
+              f"decompiled_assemblies={success}",
+              f"failed_assemblies={failed}",
+              f"generated_cs_files={cs_count}",
+              "output=temporary runner only"
+          ]
+          Path("reports/ilspy-status.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
+          print("\n".join(summary))
+          for name, code, count in results:
+              if code != 0:
+                  print(f"ILSPY_FAIL {name}: exit={code}")
+          PY
+
+      - name: Reconstruir proyecto Unity y extraer recursos con AssetRipper (solo runner temporal)
+        shell: bash
+        run: |
+          set +e
+          TOOL_DIR="$RUNNER_TEMP/assetripper-tool"
+          EXPORT_DIR="$RUNNER_TEMP/UnityProjectExport"
+          mkdir -p "$TOOL_DIR"
+          rm -rf "$EXPORT_DIR"
+          mkdir -p "$EXPORT_DIR"
+          ASSET_URL="https://github.com/AssetRipper/AssetRipper/releases/download/2.0.0/AssetRipper_linux_x64.tar.xz"
+          curl -fL --retry 3 --connect-timeout 30 --max-time 300 "$ASSET_URL" -o "$RUNNER_TEMP/assetripper.tar.xz"
+          DOWNLOAD_STATUS=$?
+          if [ "$DOWNLOAD_STATUS" -ne 0 ]; then
+            echo "result=No se pudo descargar AssetRipper 2.0.0." | tee reports/assetripper-status.txt
+            exit 0
+          fi
+          tar -xJf "$RUNNER_TEMP/assetripper.tar.xz" -C "$TOOL_DIR"
+          ASSET_BIN="$(find "$TOOL_DIR" -maxdepth 3 -type f -executable -name '*AssetRipper*' -print -quit)"
+          if [ -z "$ASSET_BIN" ]; then
+            ASSET_BIN="$(find "$TOOL_DIR" -maxdepth 3 -type f -executable -print -quit)"
+          fi
+          if [ -z "$ASSET_BIN" ]; then
+            echo "result=No se encontró el ejecutable Linux de AssetRipper." | tee reports/assetripper-status.txt
+            exit 0
+          fi
+          chmod +x "$ASSET_BIN"
+          "$ASSET_BIN" --headless --port=18765 > "$RUNNER_TEMP/assetripper.log" 2>&1 &
+          ASSET_PID=$!
+          trap 'kill "$ASSET_PID" >/dev/null 2>&1 || true' EXIT
+          READY=0
+          for attempt in $(seq 1 90); do
+            if curl -fsS --max-time 3 http://127.0.0.1:18765/ >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "result=AssetRipper no abrió el servidor local." | tee reports/assetripper-status.txt
+            tail -n 60 "$RUNNER_TEMP/assetripper.log" || true
+            exit 0
+          fi
+          LOAD_CODE="$(curl -sS --max-time 120 -o "$RUNNER_TEMP/assetripper-load.txt" -w '%{http_code}' -X POST --data-urlencode "Path=$GITHUB_WORKSPACE/input/original.apk" http://127.0.0.1:18765/LoadFile)"
+          if [ "$LOAD_CODE" != "302" ] && [ "$LOAD_CODE" != "200" ]; then
+            echo "load_http=$LOAD_CODE" > reports/assetripper-status.txt
+            tail -n 60 "$RUNNER_TEMP/assetripper.log" || true
+            exit 0
+          fi
+          EXPORT_CODE="$(curl -sS --max-time 1200 -o "$RUNNER_TEMP/assetripper-export.txt" -w '%{http_code}' -X POST --data-urlencode "Path=$EXPORT_DIR" --data-urlencode "CreateSubfolder=false" http://127.0.0.1:18765/Export/UnityProject)"
+          FILE_COUNT="$(find "$EXPORT_DIR" -type f 2>/dev/null | wc -l)"
+          CS_COUNT="$(find "$EXPORT_DIR" -type f -name '*.cs' 2>/dev/null | wc -l)"
+          ASSET_COUNT="$(find "$EXPORT_DIR" -type f \( -name '*.asset' -o -name '*.prefab' -o -name '*.unity' \) 2>/dev/null | wc -l)"
+          {
+            echo "load_http=$LOAD_CODE"
+            echo "export_http=$EXPORT_CODE"
+            echo "exported_files=$FILE_COUNT"
+            echo "unity_serialized_files=$ASSET_COUNT"
+            echo "csharp_files=$CS_COUNT"
+            echo "output=temporary runner only"
+            if [ "$EXPORT_CODE" = "302" ] || [ "$EXPORT_CODE" = "200" ]; then
+              echo "result=AssetRipper terminó la solicitud de exportación; revisar el recuento de archivos y el log para confirmar integridad."
+            else
+              echo "result=La exportación no terminó correctamente; inspeccionar el log de AssetRipper."
+            fi
+          } > reports/assetripper-status.txt
+          cat reports/assetripper-status.txt
+          tail -n 80 "$RUNNER_TEMP/assetripper.log" || true
+
       - name: Extraer identidad Unity y escanear con ClamAV
         if: always()
         shell: bash
@@ -270,4 +403,8 @@ jobs:
             echo "No usable ClamAV signature database was available." > reports/clamav-scan.txt
           fi
           cat /tmp/freshclam-update.log >> reports/clamav-scan.txt 2>/dev/null || true
+          echo "=== Estado de ClamAV ==="
+          cat reports/clamav-status.txt
+          echo "=== Resumen del escaneo ==="
+          tail -n 40 reports/clamav-scan.txt
           exit 0
