@@ -53,7 +53,7 @@ El FAQ del desarrollador identifica Google Play y Apple App Store como las plata
 
 ## Seguridad antivirus
 
-El workflow incluye ClamAV y actualiza sus firmas antes del análisis. En la ejecución 8, `freshclam` terminó con código 0 y `clamscan` también terminó con código 0: analizó el APK con 3.628.218 firmas conocidas, 1.000,72 MiB de datos escaneados y **cero archivos infectados detectados**. Esto significa que ClamAV no encontró amenazas con las firmas disponibles; no demuestra riesgo cero ni sustituye otras comprobaciones.
+El workflow incluye ClamAV y actualiza sus firmas antes del análisis. En las ejecuciones 8 y 9, `freshclam` y `clamscan` terminaron con código 0. En la ejecución 9, ClamAV informó **3.628.218 firmas conocidas**, **1.000,72 MiB de datos escaneados** y **cero archivos infectados detectados**. Esto significa que ClamAV no encontró amenazas con las firmas disponibles; no demuestra riesgo cero ni sustituye otras comprobaciones.
 
 ## Qué hace falta para continuar
 
@@ -84,9 +84,9 @@ No se ha creado una versión ARMv7 ni se ha convertido esta copia en un producto
 
 La ejecución 7 de GitHub Actions completó Cpp2IL con código 0 y generó **109 ensamblados DLL** a partir de `libil2cpp.so` y `global-metadata.dat`. No generó archivos `.cs` en esa etapa.
 
-La ejecución 8 añadió ILSpy y consiguió descompilar **104 de 109 ensamblados**, generando **10.381 archivos C#**. Fallaron cinco ensamblados: `Assembly-CSharp-firstpass.dll`, `Assembly-CSharp.dll`, `CustomInspector.dll`, `Google.Play.Games.dll` y `Rewired_Core.dll`. Por tanto, el resultado es una recuperación parcial, no el código fuente exacto ni una garantía de que todos los métodos se puedan recompilar. Se agregó un segundo intento de ILSpy en modo de salida simple para estas cinco DLL en la siguiente ejecución.
+La ejecución 8 añadió ILSpy y consiguió descompilar **104 de 109 ensamblados**, generando **10.381 archivos C#**. La ejecución 9 volvió a probar cinco DLL con salida simple: no consiguió corregir el código de salida (70), pero aumentó la salida total a **10.386 archivos C#**. Los fallos que ILSpy registró incluyen métodos con errores de índices fuera de rango en `Assembly-CSharp.dll`, `Assembly-CSharp-firstpass.dll`, `Google.Play.Games.dll` y `Rewired_Core.dll`, además de un cast de texto a entero no admitido en `CustomInspector.dll`. En esos cinco ensamblados la descompilación es parcial y algunas instrucciones se sustituyeron por texto de error. No es código fuente exacto ni garantiza que el juego compile.
 
-AssetRipper completó la exportación del proyecto Unity en la ejecución 8: **7.858 archivos** en total, incluidos **1.588 archivos serializados de Unity** y **523 archivos C#**. El registro confirmó que terminó de exportar assets y guardar los ensamblados. La versión del editor y los recuentos de texturas, audio y modelos se registrarán en la siguiente ejecución.
+AssetRipper terminó la exportación de la ejecución 9: **7.858 archivos** en total, incluidos **1.588 archivos serializados de Unity**, **523 archivos C#**, **716 texturas** y **335 archivos de audio**. En el directorio de salida comprobado no apareció `ProjectSettings` ni `ProjectVersion.txt`, así que todavía no se puede confirmar que el resultado sea un proyecto Unity completo y listo para abrir. La siguiente inspección comprobará si esa carpeta se exportó en una subcarpeta.
 
 Todos los ensamblados recuperados, los 10.381 archivos C# y el proyecto reconstruido se mantuvieron únicamente en el runner temporal. No se subieron al repositorio ni como artefactos.
 
