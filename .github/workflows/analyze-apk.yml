@@ -152,62 +152,59 @@ jobs:
             echo "Descompilación JADX completada." > reports/jadx-status.txt
           fi
 
-      - name: Recuperar metadatos y lógica IL2CPP con Cpp2IL (solo en runner temporal)
+      - name: Recuperar cuerpos IL con Cpp2IL legacy 2022.0.7 (ARM64 experimental, solo runner temporal)
         shell: bash
         run: |
           set +e
           mkdir -p reports
-          TOOL_DIR="$RUNNER_TEMP/cpp2il-tool"
+          TOOL_DIR="$RUNNER_TEMP/cpp2il-2022.0.7"
           OUT_DIR="$RUNNER_TEMP/cpp2il-output"
-          mkdir -p "$TOOL_DIR" "$OUT_DIR"
-          TOOL_URL="https://nightly.link/SamboyCoding/Cpp2IL/workflows/dotnet-core/development/Cpp2IL-net9-linux-x64.zip"
-          curl -fL --retry 3 --connect-timeout 30 --max-time 300 "$TOOL_URL" -o "$RUNNER_TEMP/cpp2il.zip"
+          mkdir -p "$TOOL_DIR"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          TOOL_URL="https://github.com/SamboyCoding/Cpp2IL/releases/download/2022.0.7/Cpp2IL-2022.0.7-Linux"
+          curl -fL --retry 3 --connect-timeout 30 --max-time 300 "$TOOL_URL" -o "$TOOL_DIR/Cpp2IL"
           DOWNLOAD_STATUS=$?
           if [ "$DOWNLOAD_STATUS" -ne 0 ]; then
-            echo "result=No se pudo descargar Cpp2IL (nightly)." > reports/cpp2il-status.txt
+            echo "cpp2il_version=2022.0.7" > reports/cpp2il-status.txt
+            echo "result=No se pudo descargar la versión legacy de Cpp2IL." >> reports/cpp2il-status.txt
             exit 0
           fi
-          unzip -q "$RUNNER_TEMP/cpp2il.zip" -d "$TOOL_DIR"
-          CPP2IL_BIN="$(find "$TOOL_DIR" -type f -perm -u+x -print -quit)"
-          if [ -z "$CPP2IL_BIN" ]; then
-            echo "result=El ZIP no contiene un ejecutable Linux." > reports/cpp2il-status.txt
-            exit 0
-          fi
-          chmod +x "$CPP2IL_BIN"
-          "$CPP2IL_BIN" --list-output-formats > reports/cpp2il-formats.txt 2>&1
-          if grep -q "dll_il_recovery" reports/cpp2il-formats.txt; then
-            OUTPUT_FORMAT="dll_il_recovery"
-          elif grep -q "dummydll" reports/cpp2il-formats.txt; then
-            OUTPUT_FORMAT="dummydll"
-          else
-            OUTPUT_FORMAT=""
-          fi
+          chmod +x "$TOOL_DIR/Cpp2IL"
+          CPP2IL_BIN="$TOOL_DIR/Cpp2IL"
+          "$CPP2IL_BIN" --help > reports/cpp2il-help.txt 2>&1
+          echo "Cpp2IL version pinned: 2022.0.7"
+          grep -E -m 25 -- '--(game-path|analyze-all|just-give-me-dlls-asap-dammit|experimental-enable-il-to-assembly-please|output-root)' reports/cpp2il-help.txt || true
           cd "$RUNNER_TEMP"
-          if [ -n "$OUTPUT_FORMAT" ]; then
-            timeout 30m "$CPP2IL_BIN" --game-path="$GITHUB_WORKSPACE/input/original.apk" \
-              --output-as="$OUTPUT_FORMAT" --output-to="$OUT_DIR" --verbose \
-              > "$GITHUB_WORKSPACE/reports/cpp2il.log" 2>&1
-          else
-            timeout 30m "$CPP2IL_BIN" --game-path="$GITHUB_WORKSPACE/input/original.apk" --verbose \
-              > "$GITHUB_WORKSPACE/reports/cpp2il.log" 2>&1
-          fi
+          timeout 30m "$CPP2IL_BIN" \
+            --game-path "$GITHUB_WORKSPACE/input/original.apk" \
+            --output-root "$OUT_DIR" \
+            --just-give-me-dlls-asap-dammit \
+            --analyze-all \
+            --verbose \
+            > "$GITHUB_WORKSPACE/reports/cpp2il.log" 2>&1
           DUMP_STATUS=$?
           DLL_COUNT="$(find "$OUT_DIR" -type f -name '*.dll' 2>/dev/null | wc -l)"
           CS_COUNT="$(find "$OUT_DIR" -type f -name '*.cs' 2>/dev/null | wc -l)"
+          METHOD_DUMP_COUNT="$(find "$OUT_DIR" -type f -path '*/method_dumps/*' 2>/dev/null | wc -l)"
           {
+            echo "cpp2il_version=2022.0.7"
             echo "cpp2il_exit=$DUMP_STATUS"
-            echo "output_format=${OUTPUT_FORMAT:-default}"
+            echo "analysis_target=ARM64/ARMv8 APK; legacy recovery support is partial"
+            echo "analysis_scope=all assemblies"
             echo "recovered_dll_count=$DLL_COUNT"
             echo "generated_cs_count=$CS_COUNT"
+            echo "method_dump_files=$METHOD_DUMP_COUNT"
             if [ "$DUMP_STATUS" -eq 0 ] && [ "$DLL_COUNT" -gt 0 ]; then
-              echo "result=IL2CPP recovery generated managed assemblies in the temporary runner."
+              echo "result=Cpp2IL legacy produced managed assemblies; method-body recovery must be validated from ILSpy output."
             elif [ "$DUMP_STATUS" -eq 124 ]; then
               echo "result=Cpp2IL reached the 30-minute timeout; output is partial."
             else
-              echo "result=IL2CPP recovery did not complete; inspect cpp2il.log in this run."
+              echo "result=Cpp2IL legacy recovery did not complete; inspect cpp2il.log."
             fi
           } > "$GITHUB_WORKSPACE/reports/cpp2il-status.txt"
-          echo "Cpp2IL terminó con código $DUMP_STATUS; DLL recuperadas: $DLL_COUNT; archivos C#: $CS_COUNT."
+          cat "$GITHUB_WORKSPACE/reports/cpp2il-status.txt"
+          tail -n 60 "$GITHUB_WORKSPACE/reports/cpp2il.log" || true
 
       - name: Preparar .NET 10 para ILSpy
         uses: actions/setup-dotnet@v4
@@ -296,6 +293,22 @@ jobs:
                   if tail:
                       print("\n".join(tail[-20:]))
           PY
+
+      - name: Validar si el C# contiene cuerpos stub evidentes
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          SOURCE_DIR="$RUNNER_TEMP/recovered-csharp"
+          THROW_NULL_COUNT="$(grep -Roh --include='*.cs' 'throw null;' "$SOURCE_DIR" 2>/dev/null | wc -l)"
+          NOTIMPL_COUNT="$(grep -Roh --include='*.cs' 'NotImplementedException' "$SOURCE_DIR" 2>/dev/null | wc -l)"
+          CS_COUNT="$(find "$SOURCE_DIR" -type f -name '*.cs' 2>/dev/null | wc -l)"
+          {
+            echo "ilspy_csharp_files=$CS_COUNT"
+            echo "throw_null_occurrences=$THROW_NULL_COUNT"
+            echo "not_implemented_occurrences=$NOTIMPL_COUNT"
+            echo "interpretation=These counts are diagnostic only; inspect representative gameplay methods before claiming source recovery."
+          } | tee reports/method-body-validation.txt
 
       - name: Reintentar cinco ensamblados fallidos con ILSpy 10.1.1
         shell: bash
