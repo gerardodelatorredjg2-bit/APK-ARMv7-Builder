@@ -38,3 +38,23 @@ Para producir una versión ARMv7 real se necesita el proyecto fuente de Unity y 
 ## Artefacto
 
 La ejecución de GitHub Actions publicó el artefacto `apk-analysis`, que contiene la APK original, el árbol de Apktool, los registros y los informes. Está disponible en la ejecución de Actions hasta el 26 de diciembre de 2026.
+
+
+## Identidad y procedencia detectadas
+
+- Package ID: `com.PanikArcade.CloverPit`
+- Firma APK: APK Signature Scheme v2 y v3 verificadas.
+- Nombre del certificado firmante: `CN=APKVISION.ORG`.
+- SHA-256 del certificado: `a54b28d5675941c1d39d6937b4f8e4c69966dede417aca2785bd8dc840c8d1d8`.
+
+La validez criptográfica de la firma solo confirma que el paquete no cambió después de ser firmado con esa clave. No demuestra que el archivo proceda del desarrollador original ni que sea inocuo. El nombre del certificado no coincide con el estudio que desarrolla CloverPit.
+
+El FAQ del desarrollador identifica Google Play y Apple App Store como las plataformas móviles oficiales y advierte que las versiones de otras plataformas pueden ser clones o estafas. Por seguridad, no se debe instalar ni volver a firmar esta copia de terceros como si fuera una compilación oficial.
+
+## Seguridad antivirus
+
+Se añadió un paso de ClamAV al workflow para actualizar definiciones y escanear el APK sin ejecutarlo. El resultado debe consultarse en el artefacto `armv7-feasibility` de la última ejecución; no se debe afirmar que el archivo está limpio sin un escaneo completado y con firmas actualizadas. Un resultado limpio de ClamAV tampoco garantiza riesgo cero.
+
+## Qué hace falta para continuar
+
+Para generar ARMv7 real, el titular del proyecto debe proporcionar un proyecto Unity fuente o una compilación oficial ARMv7 con todos los plugins nativos equivalentes. Esta APK solo contiene bibliotecas AArch64; no se debe fabricar una carpeta `armeabi-v7a` con archivos renombrados.
