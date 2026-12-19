@@ -297,6 +297,47 @@ jobs:
                       print("\n".join(tail[-20:]))
           PY
 
+      - name: Reintentar cinco ensamblados fallidos con ILSpy 10.1.1
+        shell: bash
+        run: |
+          set +e
+          TOOL_DIR="$RUNNER_TEMP/ilspy-10.1.1"
+          OUT_DIR="$RUNNER_TEMP/ilspy-10-retry"
+          DLL_DIR="$RUNNER_TEMP/cpp2il-output"
+          mkdir -p "$TOOL_DIR" "$OUT_DIR"
+          dotnet tool install --tool-path "$TOOL_DIR" ilspycmd --version 10.1.1.8388 > "$RUNNER_TEMP/ilspy10-install.log" 2>&1
+          INSTALL_STATUS=$?
+          if [ "$INSTALL_STATUS" -ne 0 ]; then
+            echo "ilspy10_install_exit=$INSTALL_STATUS"
+            tail -n 20 "$RUNNER_TEMP/ilspy10-install.log"
+            exit 0
+          fi
+          ILSPY="$TOOL_DIR/ilspycmd"
+          for NAME in Assembly-CSharp-firstpass.dll Assembly-CSharp.dll CustomInspector.dll Google.Play.Games.dll Rewired_Core.dll; do
+            DLL="$(find "$DLL_DIR" -type f -name "$NAME" -print -quit)"
+            if [ -z "$DLL" ]; then
+              echo "ILSPY10 $NAME: input_missing"
+              continue
+            fi
+            DEST="$OUT_DIR/$NAME"
+            mkdir -p "$DEST"
+            timeout 120 "$ILSPY" -p -o "$DEST/project" "$DLL" > "$DEST/project.log" 2>&1
+            PROJECT_STATUS=$?
+            if [ "$PROJECT_STATUS" -ne 0 ]; then
+              timeout 120 "$ILSPY" -o "$DEST/plain" "$DLL" > "$DEST/plain.log" 2>&1
+              PLAIN_STATUS=$?
+            else
+              PLAIN_STATUS=-1
+            fi
+            CS_COUNT="$(find "$DEST" -type f -name '*.cs' 2>/dev/null | wc -l)"
+            echo "ILSPY10 $NAME: project_exit=$PROJECT_STATUS plain_exit=$PLAIN_STATUS cs_files=$CS_COUNT"
+            if [ "$PROJECT_STATUS" -ne 0 ] && [ "$PLAIN_STATUS" -ne 0 ]; then
+              tail -n 12 "$DEST/project.log" 2>/dev/null || true
+              tail -n 12 "$DEST/plain.log" 2>/dev/null || true
+            fi
+          done
+          echo "Older ILSpy output stayed inside the temporary runner."
+
       - name: Reconstruir proyecto Unity y extraer recursos con AssetRipper (solo runner temporal)
         shell: bash
         run: |
@@ -352,21 +393,34 @@ jobs:
           TEXTURE_COUNT="$(find "$EXPORT_DIR" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.tga' \) 2>/dev/null | wc -l)"
           AUDIO_COUNT="$(find "$EXPORT_DIR" -type f \( -iname '*.wav' -o -iname '*.ogg' -o -iname '*.mp3' \) 2>/dev/null | wc -l)"
           MODEL_COUNT="$(find "$EXPORT_DIR" -type f \( -iname '*.fbx' -o -iname '*.obj' -o -iname '*.gltf' -o -iname '*.glb' \) 2>/dev/null | wc -l)"
+          PROJECT_VERSION_FILE="$(find "$EXPORT_DIR" -type f -name ProjectVersion.txt -print -quit)"
+          PROJECT_SETTINGS_DIR="$(find "$EXPORT_DIR" -type d -name ProjectSettings -print -quit)"
+          PROJECT_ASSETS_DIR="$(find "$EXPORT_DIR" -type d -name Assets -print -quit)"
+          PROJECT_PACKAGES_DIR="$(find "$EXPORT_DIR" -type d -name Packages -print -quit)"
           PROJECT_VERSION="no encontrado"
-          if [ -f "$EXPORT_DIR/ProjectSettings/ProjectVersion.txt" ]; then
-            PROJECT_VERSION="$(grep -m1 'm_EditorVersion:' "$EXPORT_DIR/ProjectSettings/ProjectVersion.txt" | cut -d: -f2- | xargs)"
+          if [ -n "$PROJECT_VERSION_FILE" ] && [ -f "$PROJECT_VERSION_FILE" ]; then
+            PROJECT_VERSION="$(grep -m1 'm_EditorVersion:' "$PROJECT_VERSION_FILE" | cut -d: -f2- | xargs)"
+          fi
+          UNITY_LIB_HINTS=""
+          if unzip -Z1 input/original.apk | grep -qx 'lib/arm64-v8a/libunity.so'; then
+            UNITY_LIB_HINTS="$(unzip -p input/original.apk lib/arm64-v8a/libunity.so | strings -a | grep -E -m 8 '20[0-9]{2}\\.[0-9]+\\.[0-9]+[abf][0-9]+' || true)"
           fi
           {
             echo "load_http=$LOAD_CODE"
             echo "export_http=$EXPORT_CODE"
             echo "unity_editor_version=$PROJECT_VERSION"
+            echo "project_version_file=${PROJECT_VERSION_FILE:-not found}"
+            echo "project_settings_dir=${PROJECT_SETTINGS_DIR:-not found}"
+            echo "project_assets_dir=${PROJECT_ASSETS_DIR:-not found}"
+            echo "project_packages_dir=${PROJECT_PACKAGES_DIR:-not found}"
+            echo "unity_library_version_hints:"
+            if [ -n "$UNITY_LIB_HINTS" ]; then printf '%s\\n' "$UNITY_LIB_HINTS"; else echo "none"; fi
             echo "exported_files=$FILE_COUNT"
             echo "unity_serialized_files=$ASSET_COUNT"
             echo "csharp_files=$CS_COUNT"
             echo "textures=$TEXTURE_COUNT"
             echo "audio_files=$AUDIO_COUNT"
             echo "models=$MODEL_COUNT"
-            echo "unity_project_settings=$([ -d "$EXPORT_DIR/ProjectSettings" ] && echo yes || echo no)"
             echo "output=temporary runner only"
             if [ "$EXPORT_CODE" = "302" ] || [ "$EXPORT_CODE" = "200" ]; then
               echo "result=AssetRipper terminó la solicitud de exportación; revisar el recuento de archivos y el log para confirmar integridad."
@@ -375,7 +429,11 @@ jobs:
             fi
           } > reports/assetripper-status.txt
           cat reports/assetripper-status.txt
-          tail -n 80 "$RUNNER_TEMP/assetripper.log" || true
+          echo "=== Estructura de salida de AssetRipper ==="
+          find "$EXPORT_DIR" -maxdepth 2 -type d -print | head -n 60
+          echo "=== Indicadores de versión Unity en el log ==="
+          grep -Ei -m 15 'Unity version|EngineVersion|Unity [0-9]{4}\\.[0-9]+\\.[0-9]+' "$RUNNER_TEMP/assetripper.log" || true
+          tail -n 30 "$RUNNER_TEMP/assetripper.log" || true
 
       - name: Extraer identidad Unity y escanear con ClamAV
         if: always()
