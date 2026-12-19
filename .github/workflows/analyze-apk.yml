@@ -240,38 +240,61 @@ jobs:
               relative = dll.relative_to(dll_root)
               target = out_root / (str(relative).replace("/", "__").replace("\\", "__") + ".src")
               target.mkdir(parents=True, exist_ok=True)
-              log = target / "ilspy.log"
+              log = target / "ilspy-project.log"
+              retry_dir = target / "plain-mode"
               try:
                   with log.open("w", encoding="utf-8", errors="replace") as stream:
-                      run = subprocess.run(
+                      first = subprocess.run(
                           [str(ilspy), "-p", "-o", str(target), str(dll)],
                           stdout=stream, stderr=subprocess.STDOUT, timeout=180
                       )
-                  return (str(relative), run.returncode, sum(1 for _ in target.rglob("*.cs")))
+                  final_code = first.returncode
+                  retry_code = -1
+                  if first.returncode != 0:
+                      retry_dir.mkdir(parents=True, exist_ok=True)
+                      retry_log = target / "ilspy-plain.log"
+                      with retry_log.open("w", encoding="utf-8", errors="replace") as stream:
+                          retry = subprocess.run(
+                              [str(ilspy), "-o", str(retry_dir), str(dll)],
+                              stdout=stream, stderr=subprocess.STDOUT, timeout=180
+                          )
+                      retry_code = retry.returncode
+                      if retry.returncode == 0:
+                          final_code = 0
+                  count = sum(1 for _ in target.rglob("*.cs"))
+                  tail = []
+                  if final_code != 0:
+                      for path in (log, target / "ilspy-plain.log"):
+                          if path.exists():
+                              tail.extend(path.read_text(encoding="utf-8", errors="replace").splitlines()[-16:])
+                  return (str(relative), final_code, count, first.returncode, retry_code, tail)
               except subprocess.TimeoutExpired:
-                  return (str(relative), 124, 0)
+                  return (str(relative), 124, 0, 124, -1, ["ILSpy process timeout"])
               except Exception as exc:
                   log.write_text(str(exc), encoding="utf-8")
-                  return (str(relative), 125, 0)
+                  return (str(relative), 125, 0, 125, -1, [str(exc)])
           results = []
           with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
               for result in pool.map(decompile, dlls):
                   results.append(result)
-          success = sum(1 for _, code, _ in results if code == 0)
+          success = sum(1 for _, code, _, _, _, _ in results if code == 0)
           failed = len(results) - success
-          cs_count = sum(count for _, _, count in results)
+          cs_count = sum(count for _, _, count, _, _, _ in results)
           summary = [
               f"input_dll_count={len(dlls)}",
               f"decompiled_assemblies={success}",
               f"failed_assemblies={failed}",
               f"generated_cs_files={cs_count}",
+              "plain_mode_retry=enabled",
               "output=temporary runner only"
           ]
           Path("reports/ilspy-status.txt").write_text("\n".join(summary) + "\n", encoding="utf-8")
           print("\n".join(summary))
-          for name, code, count in results:
-              if code != 0:
-                  print(f"ILSPY_FAIL {name}: exit={code}")
+          for name, code, count, first_code, retry_code, tail in results:
+              if code != 0 or retry_code >= 0:
+                  print(f"ILSPY_DIAGNOSTIC {name}: final={code}, project={first_code}, plain={retry_code}, cs={count}")
+                  if tail:
+                      print("\n".join(tail[-20:]))
           PY
 
       - name: Reconstruir proyecto Unity y extraer recursos con AssetRipper (solo runner temporal)
@@ -326,12 +349,24 @@ jobs:
           FILE_COUNT="$(find "$EXPORT_DIR" -type f 2>/dev/null | wc -l)"
           CS_COUNT="$(find "$EXPORT_DIR" -type f -name '*.cs' 2>/dev/null | wc -l)"
           ASSET_COUNT="$(find "$EXPORT_DIR" -type f \( -name '*.asset' -o -name '*.prefab' -o -name '*.unity' \) 2>/dev/null | wc -l)"
+          TEXTURE_COUNT="$(find "$EXPORT_DIR" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.tga' \) 2>/dev/null | wc -l)"
+          AUDIO_COUNT="$(find "$EXPORT_DIR" -type f \( -iname '*.wav' -o -iname '*.ogg' -o -iname '*.mp3' \) 2>/dev/null | wc -l)"
+          MODEL_COUNT="$(find "$EXPORT_DIR" -type f \( -iname '*.fbx' -o -iname '*.obj' -o -iname '*.gltf' -o -iname '*.glb' \) 2>/dev/null | wc -l)"
+          PROJECT_VERSION="no encontrado"
+          if [ -f "$EXPORT_DIR/ProjectSettings/ProjectVersion.txt" ]; then
+            PROJECT_VERSION="$(grep -m1 'm_EditorVersion:' "$EXPORT_DIR/ProjectSettings/ProjectVersion.txt" | cut -d: -f2- | xargs)"
+          fi
           {
             echo "load_http=$LOAD_CODE"
             echo "export_http=$EXPORT_CODE"
+            echo "unity_editor_version=$PROJECT_VERSION"
             echo "exported_files=$FILE_COUNT"
             echo "unity_serialized_files=$ASSET_COUNT"
             echo "csharp_files=$CS_COUNT"
+            echo "textures=$TEXTURE_COUNT"
+            echo "audio_files=$AUDIO_COUNT"
+            echo "models=$MODEL_COUNT"
+            echo "unity_project_settings=$([ -d "$EXPORT_DIR/ProjectSettings" ] && echo yes || echo no)"
             echo "output=temporary runner only"
             if [ "$EXPORT_CODE" = "302" ] || [ "$EXPORT_CODE" = "200" ]; then
               echo "result=AssetRipper terminó la solicitud de exportación; revisar el recuento de archivos y el log para confirmar integridad."
