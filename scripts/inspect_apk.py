@@ -61,6 +61,22 @@ def main() -> int:
             if bad_entry:
                 raise ValueError(f"Entrada ZIP corrupta: {bad_entry}")
             dex_files = sorted(name for name in entries if name.endswith(".dex"))
+            metadata_candidates = sorted(name for name in entries if name.endswith("global-metadata.dat"))
+            metadata_info: dict[str, object] = {"found": False}
+            if metadata_candidates:
+                metadata_name = metadata_candidates[0]
+                header = apk.read(metadata_name)[:8]
+                if len(header) == 8:
+                    magic, metadata_version = struct.unpack("<II", header)
+                    metadata_info = {
+                        "found": True,
+                        "path": metadata_name,
+                        "magic_hex": f"0x{magic:08x}",
+                        "version": metadata_version,
+                        "valid_magic": magic == 0xFAB11BAF,
+                    }
+                else:
+                    metadata_info = {"found": True, "path": metadata_name, "error": "Cabecera incompleta"}
             libs: dict[str, list[dict[str, object]]] = defaultdict(list)
             for name in entries:
                 parts = name.split("/")
@@ -84,6 +100,7 @@ def main() -> int:
                 "size_bytes": apk_path.stat().st_size,
                 "zip_entries": len(entries),
                 "dex_files": dex_files,
+                "il2cpp_global_metadata": metadata_info,
                 "native_library_abis": abi_report,
                 "has_armv7_native_libs": bool(libs.get("armeabi-v7a")),
                 "has_arm64_native_libs": bool(libs.get("arm64-v8a")),
@@ -117,6 +134,9 @@ def main() -> int:
         f"- Tamaño: {report['size_bytes']:,} bytes",
         f"- Entradas ZIP: {report['zip_entries']}",
         f"- DEX: {', '.join(dex_files) if dex_files else 'No se encontraron'}",
+        f"- Metadata IL2CPP: {metadata_info.get('path', 'No encontrada')}",
+        f"- Versión de metadata IL2CPP: {metadata_info.get('version', 'No identificada')}",
+        f"- Cabecera IL2CPP válida: {metadata_info.get('valid_magic', False)}",
         f"- Bibliotecas nativas: {'Sí' if report['has_any_native_libs'] else 'No'}",
         "",
         "## ABI encontradas",
