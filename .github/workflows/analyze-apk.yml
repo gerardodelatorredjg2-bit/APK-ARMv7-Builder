@@ -15,6 +15,7 @@ on:
       - "scripts/inspect_apk.py"
 
 permissions:
+  actions: write
   contents: read
 
 jobs:
@@ -25,6 +26,21 @@ jobs:
     steps:
       - name: Obtener el repositorio
         uses: actions/checkout@v4
+
+      - name: Eliminar artefactos anteriores que contenían APK o archivos extraídos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "apk-analysis" or .name == "armv7-feasibility") | .id' |
+            while read -r artifact_id; do
+              [ -n "$artifact_id" ] || continue
+              echo "Eliminando artefacto anterior: $artifact_id"
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$artifact_id"
+            done
+          echo "Limpieza de artefactos anteriores terminada."
 
       - name: Preparar Java
         uses: actions/setup-java@v4
@@ -136,6 +152,63 @@ jobs:
             echo "Descompilación JADX completada." > reports/jadx-status.txt
           fi
 
+      - name: Recuperar metadatos y lógica IL2CPP con Cpp2IL (solo en runner temporal)
+        shell: bash
+        run: |
+          set +e
+          mkdir -p reports
+          TOOL_DIR="$RUNNER_TEMP/cpp2il-tool"
+          OUT_DIR="$RUNNER_TEMP/cpp2il-output"
+          mkdir -p "$TOOL_DIR" "$OUT_DIR"
+          TOOL_URL="https://nightly.link/SamboyCoding/Cpp2IL/workflows/dotnet-core/development/Cpp2IL-net9-linux-x64.zip"
+          curl -fL --retry 3 --connect-timeout 30 --max-time 300 "$TOOL_URL" -o "$RUNNER_TEMP/cpp2il.zip"
+          DOWNLOAD_STATUS=$?
+          if [ "$DOWNLOAD_STATUS" -ne 0 ]; then
+            echo "result=No se pudo descargar Cpp2IL (nightly)." > reports/cpp2il-status.txt
+            exit 0
+          fi
+          unzip -q "$RUNNER_TEMP/cpp2il.zip" -d "$TOOL_DIR"
+          CPP2IL_BIN="$(find "$TOOL_DIR" -type f -perm -u+x -print -quit)"
+          if [ -z "$CPP2IL_BIN" ]; then
+            echo "result=El ZIP no contiene un ejecutable Linux." > reports/cpp2il-status.txt
+            exit 0
+          fi
+          chmod +x "$CPP2IL_BIN"
+          "$CPP2IL_BIN" --list-output-formats > reports/cpp2il-formats.txt 2>&1
+          if grep -q "dll_il_recovery" reports/cpp2il-formats.txt; then
+            OUTPUT_FORMAT="dll_il_recovery"
+          elif grep -q "dummydll" reports/cpp2il-formats.txt; then
+            OUTPUT_FORMAT="dummydll"
+          else
+            OUTPUT_FORMAT=""
+          fi
+          cd "$RUNNER_TEMP"
+          if [ -n "$OUTPUT_FORMAT" ]; then
+            timeout 30m "$CPP2IL_BIN" --game-path="$GITHUB_WORKSPACE/input/original.apk" \
+              --output-as="$OUTPUT_FORMAT" --output-to="$OUT_DIR" --verbose \
+              > "$GITHUB_WORKSPACE/reports/cpp2il.log" 2>&1
+          else
+            timeout 30m "$CPP2IL_BIN" --game-path="$GITHUB_WORKSPACE/input/original.apk" --verbose \
+              > "$GITHUB_WORKSPACE/reports/cpp2il.log" 2>&1
+          fi
+          DUMP_STATUS=$?
+          DLL_COUNT="$(find "$OUT_DIR" -type f -name '*.dll' 2>/dev/null | wc -l)"
+          CS_COUNT="$(find "$OUT_DIR" -type f -name '*.cs' 2>/dev/null | wc -l)"
+          {
+            echo "cpp2il_exit=$DUMP_STATUS"
+            echo "output_format=${OUTPUT_FORMAT:-default}"
+            echo "recovered_dll_count=$DLL_COUNT"
+            echo "generated_cs_count=$CS_COUNT"
+            if [ "$DUMP_STATUS" -eq 0 ] && [ "$DLL_COUNT" -gt 0 ]; then
+              echo "result=IL2CPP recovery generated managed assemblies in the temporary runner."
+            elif [ "$DUMP_STATUS" -eq 124 ]; then
+              echo "result=Cpp2IL reached the 30-minute timeout; output is partial."
+            else
+              echo "result=IL2CPP recovery did not complete; inspect cpp2il.log in this run."
+            fi
+          } > "$GITHUB_WORKSPACE/reports/cpp2il-status.txt"
+          echo "Cpp2IL terminó con código $DUMP_STATUS; DLL recuperadas: $DLL_COUNT; archivos C#: $CS_COUNT."
+
       - name: Extraer identidad Unity y escanear con ClamAV
         if: always()
         shell: bash
@@ -198,32 +271,3 @@ jobs:
           fi
           cat /tmp/freshclam-update.log >> reports/clamav-scan.txt 2>/dev/null || true
           exit 0
-
-      - name: Publicar informe pequeño de viabilidad
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: armv7-feasibility
-          path: |
-            reports/identity-and-rebuild.md
-            reports/clamav-status.txt
-            reports/clamav-scan.txt
-            reports/abi-report.json
-            reports/sha256.txt
-            reports/signature.txt
-          if-no-files-found: warn
-          compression-level: 9
-          retention-days: 7
-
-      - name: Empaquetar APK y resultados como artefacto
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-analysis
-          path: |
-            input/
-            output/
-            reports/
-          if-no-files-found: error
-          compression-level: 6
-          retention-days: 7
