@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            apktool apksigner zipalign aapt binutils unzip curl jq file python3
+            apktool apksigner zipalign aapt binutils unzip curl jq file python3 clamav clamav-freshclam
           echo "=== Versiones instaladas ==="
           java -version
           apktool --version
