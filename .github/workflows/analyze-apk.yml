@@ -171,6 +171,66 @@ jobs:
             echo "Descompilación JADX completada." > reports/jadx-status.txt
           fi
 
+      - name: Extraer identidad Unity y escanear con ClamAV
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          root = Path("output/apktool-decoded")
+          rows = ["# Identidad y viabilidad ARMv7", ""]
+          mf = root / "AndroidManifest.xml"
+          if mf.exists():
+              try:
+                  x = ET.parse(mf).getroot()
+                  ns = "{http://schemas.android.com/apk/res/android}"
+                  for label,key in [("Package","package"),("Version","{http://schemas.android.com/apk/res/android}versionName"),("Version code","{http://schemas.android.com/apk/res/android}versionCode")]:
+                      rows.append(f"- {label}: {x.attrib.get(key, 'no identificado')}")
+                  sdk=x.find("uses-sdk")
+                  if sdk is not None:
+                      rows.append(f"- Minimum SDK: {sdk.attrib.get(ns+'minSdkVersion','?')}")
+                      rows.append(f"- Target SDK: {sdk.attrib.get(ns+'targetSdkVersion','?')}")
+              except Exception as e:
+                  rows.append(f"- Manifest parse error: {e}")
+          data=root/"assets/bin/Data"
+          if data.exists():
+              rows += ["", "## Archivos Unity encontrados", ""]
+              for p in data.rglob("*"):
+                  if p.is_file() and p.name in ("global-metadata.dat","boot.config"):
+                      rows.append("- "+str(p.relative_to(root)))
+          rows += ["", "## Requisitos para ARMv7", "", "La APK actual solo contiene bibliotecas ARM64. Para compilar una variante ARMv7 real se requieren el proyecto fuente de Unity y los plugins nativos recompilables, o bibliotecas ARMv7 oficiales compatibles para cada dependencia.", ""]
+          Path("reports/identity-and-rebuild.md").write_text("\n".join(rows),encoding="utf-8")
+          print("\n".join(rows))
+          PY
+          sudo freshclam --stdout --quiet
+          echo "freshclam_exit=$?" > reports/clamav-status.txt
+          if command -v clamscan >/dev/null 2>&1; then
+            clamscan --infected --no-summary --max-filesize=500M --max-scansize=1G input/original.apk > reports/clamav-scan.txt 2>&1
+            echo "clamscan_exit=$?" >> reports/clamav-status.txt
+            cat reports/clamav-scan.txt
+          else
+            echo "ClamAV no disponible" > reports/clamav-scan.txt
+          fi
+          exit 0
+
+      - name: Publicar informe pequeño de viabilidad
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: armv7-feasibility
+          path: |
+            reports/identity-and-rebuild.md
+            reports/clamav-status.txt
+            reports/clamav-scan.txt
+            reports/abi-report.json
+            reports/sha256.txt
+            reports/signature.txt
+          if-no-files-found: warn
+          compression-level: 9
+          retention-days: 7
+
       - name: Empaquetar APK y resultados como artefacto
         if: always()
         uses: actions/upload-artifact@v4
