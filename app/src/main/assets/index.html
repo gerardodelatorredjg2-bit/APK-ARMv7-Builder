@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Horsey — Android prototype</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#83c9dd;font-family:Georgia,serif;color:#302019}
+#stage{position:relative;width:100vw;height:100vh;overflow:hidden;background:#83c9dd}
+#map{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;user-select:none}
+#top{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;padding:7px 12px;background:linear-gradient(#442608d9,#44260800);color:#fff7d2;text-shadow:0 2px 2px #39200e;pointer-events:none}
+#brand{font-weight:bold;font-size:clamp(16px,3vw,24px);letter-spacing:1px}
+#status{font:600 11px Arial,sans-serif;text-align:right}
+#horse{position:absolute;left:50%;top:52%;width:50px;height:58px;transform:translate(-50%,-50%);filter:drop-shadow(0 3px 1px #3b291b55);pointer-events:none}
+#horse svg{width:100%;height:100%}
+#hint{position:absolute;top:52px;left:50%;transform:translateX(-50%);padding:6px 10px;border-radius:12px;background:#fff3c9dd;font:600 11px Arial,sans-serif;color:#56320f;white-space:nowrap}
+#controls{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;justify-content:space-between;padding:10px 14px;pointer-events:none}
+.pad{display:grid;grid-template-columns:repeat(3,42px);grid-template-rows:repeat(2,42px);gap:4px;pointer-events:auto}
+button{border:2px solid #7b430d;border-radius:12px;background:linear-gradient(#fff6d5,#edc76e);color:#4b2b0c;font-weight:bold;font-size:17px;box-shadow:0 3px 0 #6e3c0c;min-width:42px;min-height:40px}
+button:active{transform:translateY(2px);box-shadow:0 1px 0 #6e3c0c;background:#e7b94f}
+.empty{visibility:hidden}
+.actions{display:flex;gap:8px;pointer-events:auto;align-items:flex-end}
+.actions button{font:700 12px Arial,sans-serif;padding:0 12px;min-width:70px}
+#zoom{position:absolute;right:14px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:7px;pointer-events:auto}
+#zoom button{font-size:20px;width:38px;height:38px;min-width:38px;min-height:38px;padding:0}
+#footer{position:absolute;bottom:62px;left:50%;transform:translateX(-50%);font:10px Arial,sans-serif;color:#56320f;background:#fff3c4bb;border-radius:10px;padding:4px 8px;white-space:nowrap}
+#toast{position:absolute;left:50%;top:16%;transform:translate(-50%,-50%);opacity:0;background:#fff2c8;border:2px solid #74400b;border-radius:14px;padding:8px 14px;font:bold 13px Arial,sans-serif;transition:opacity .15s;pointer-events:none}
+@media(max-height:360px){.pad{grid-template-columns:repeat(3,34px);grid-template-rows:repeat(2,32px)}button{min-width:34px;min-height:30px}#controls{padding:4px 8px}#footer{bottom:42px}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <img id="map" src="island.webp" alt="Mapa de De Horsey Island">
+  <div id="top"><div id="brand">HORSEY GAME</div><div id="status">ANDROID · PROTOTIPO 0.1<br>API 25+ · CONTROLES TÁCTILES</div></div>
+  <div id="hint">Toca el mapa o usa las flechas para mover al caballo</div>
+  <div id="horse" aria-label="Caballo de prueba">
+    <svg viewBox="0 0 64 72">
+      <path d="M17 34 Q4 25 8 18 Q13 23 20 25" fill="none" stroke="#4a260e" stroke-width="5" stroke-linecap="round"/>
+      <ellipse cx="31" cy="39" rx="19" ry="12" fill="#9b5725" stroke="#552b12" stroke-width="2"/>
+      <path d="M39 35 Q43 19 49 16 L56 20 L51 35Z" fill="#a9652d" stroke="#552b12" stroke-width="2"/>
+      <ellipse cx="54" cy="19" rx="7" ry="6" fill="#b87535" stroke="#552b12" stroke-width="2"/>
+      <path d="M48 13 L46 6 L52 12 M56 13 L61 8 L60 17" fill="#4b2510" stroke="#552b12" stroke-width="1.5"/>
+      <circle cx="57" cy="18" r="1.4" fill="#21140c"/>
+      <path d="M20 48 L18 64 L23 64 L28 48 M39 48 L40 64 L45 64 L46 44" fill="#683514" stroke="#4b250f" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M39 26 Q44 15 49 15" fill="none" stroke="#49240e" stroke-width="5" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <div id="zoom"><button id="plus">+</button><button id="minus">−</button></div>
+  <div id="controls">
+    <div class="pad">
+      <div class="empty"></div><button data-move="0,-1">▲</button><div class="empty"></div>
+      <button data-move="-1,0">◀</button><button data-move="0,1">▼</button><button data-move="1,0">▶</button>
+    </div>
+    <div class="actions"><button id="call">LLAMAR</button><button id="explore">EXPLORAR</button><button id="reset">REINICIAR</button></div>
+  </div>
+  <div id="footer">Prototipo de controles y mapa; aún no reproduce el juego completo.</div>
+  <div id="toast"></div>
+</div>
+<script>
+(() => {
+  const map=document.getElementById('map'), horse=document.getElementById('horse');
+  const stage=document.getElementById('stage'), toast=document.getElementById('toast');
+  let x=50,y=52,zoom=1,toastTimer=0;
+  const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  function render(){horse.style.left=x+'%';horse.style.top=y+'%';map.style.transform='scale('+zoom+')';}
+  function say(message){toast.textContent=message;toast.style.opacity='1';clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.style.opacity='0',1500);}
+  function move(dx,dy){x=clamp(x+dx,8,92);y=clamp(y+dy,16,84);render();}
+  document.querySelectorAll('[data-move]').forEach(b=>{
+    const v=b.dataset.move.split(',').map(Number), step=()=>move(v[0]*2.1,v[1]*2.1);
+    b.addEventListener('pointerdown',e=>{e.preventDefault();step();b.setPointerCapture(e.pointerId);b._timer=setInterval(step,115);});
+    const stop=()=>{if(b._timer){clearInterval(b._timer);b._timer=null;}};
+    b.addEventListener('pointerup',stop);b.addEventListener('pointercancel',stop);b.addEventListener('lostpointercapture',stop);
+  });
+  map.addEventListener('pointerdown',e=>{
+    const r=stage.getBoundingClientRect();
+    x=clamp((e.clientX-r.left)/r.width*100,8,92);
+    y=clamp((e.clientY-r.top)/r.height*100,16,84);render();
+  });
+  document.getElementById('plus').onclick=()=>{zoom=clamp(zoom+.12,1,1.8);render();};
+  document.getElementById('minus').onclick=()=>{zoom=clamp(zoom-.12,1,1.8);render();};
+  document.getElementById('call').onclick=()=>say('¡Horsey! ¡Ven aquí!');
+  document.getElementById('explore').onclick=()=>say('Zona de exploración: en construcción');
+  document.getElementById('reset').onclick=()=>{x=50;y=52;zoom=1;render();say('Posición reiniciada');};
+  render();
+})();
+</script>
+</body>
+</html>
