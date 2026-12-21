@@ -1,0 +1,14 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'com.geraldo.horseyandroid'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.geraldo.horseyandroid'
+        minSdk 25
+        targetSdk 28
+        versionCode 1
+        versionName '0.1-prototype'
+    }
+}
